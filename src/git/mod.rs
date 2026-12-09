@@ -1,11 +1,12 @@
 pub mod parser;
+pub mod patcher;
 
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::DriftError;
-use crate::git::parser::{ParsedManifest, parse_yaml_stream};
+use crate::git::parser::parse_yaml_stream;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextSpan {
@@ -169,7 +170,7 @@ fn is_ignored_file_name(path: &Path) -> bool {
 fn parse_discovered_files(files: &[DiscoveredFile]) -> Result<Vec<DesiredManifest>, DriftError> {
     let mut manifests = Vec::new();
     for file in files {
-        let parsed: Vec<ParsedManifest> = parse_yaml_stream(&file.relative_path, &file.content)?;
+        let parsed = parse_yaml_stream(&file.relative_path, &file.content)?;
         manifests.extend(parsed);
     }
 

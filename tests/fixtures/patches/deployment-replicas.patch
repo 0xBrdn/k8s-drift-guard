@@ -1,0 +1,7 @@
+--- a/deployment.yaml
++++ b/deployment.yaml
+@@ -5,4 +5,4 @@
+   name: web
+ spec:
+-  replicas: 1
++  replicas: 3
