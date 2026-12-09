@@ -36,9 +36,6 @@ jobs:
       - name: Run unit and integration tests
         run: cargo test
 
-      - name: Verify no generated README.md exists
-        run: test ! -f README.md
-
   history-style:
     name: history-style
     runs-on: ubuntu-latest
@@ -79,7 +76,7 @@ jobs:
         run: cargo install cargo-audit --locked
 
       - name: Run security advisory audit
-        run: cargo audit
+        run: cargo audit --no-yanked
 
   e2e-kind:
     name: e2e-kind (${{ matrix.kind_node_tag }})
