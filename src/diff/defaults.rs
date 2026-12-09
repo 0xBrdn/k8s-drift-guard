@@ -48,7 +48,6 @@ pub fn apply_server_defaults(kind: &str, desired: &mut Value) -> bool {
         "CronJob" => apply_cronjob_defaults(root),
         "NetworkPolicy" => apply_network_policy_defaults(root),
         "Secret" => apply_secret_defaults(root),
-        "ServiceAccount" => apply_service_account_defaults(root),
         _ => {}
     }
 
@@ -59,12 +58,34 @@ fn apply_service_defaults(root: &mut Map<String, Value>) {
     let Some(spec) = root.get_mut("spec").and_then(Value::as_object_mut) else {
         return;
     };
+    let svc_type = spec
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("ClusterIP")
+        .to_string();
     spec.entry("type".to_string())
-        .or_insert_with(|| json!("ClusterIP"));
+        .or_insert_with(|| json!(svc_type));
     spec.entry("sessionAffinity".to_string())
         .or_insert_with(|| json!("None"));
-    spec.entry("internalTrafficPolicy".to_string())
-        .or_insert_with(|| json!("Cluster"));
+
+    if svc_type == "ClusterIP" {
+        spec.entry("internalTrafficPolicy".to_string())
+            .or_insert_with(|| json!("Cluster"));
+        spec.entry("ipFamilyPolicy".to_string())
+            .or_insert_with(|| json!("SingleStack"));
+        spec.entry("ipFamilies".to_string())
+            .or_insert_with(|| json!(["IPv4"]));
+
+        // Align dynamically allocated clusterIP/clusterIPs when omitted in desired manifest.
+        if !spec.contains_key("clusterIP") {
+            spec.insert(
+                "clusterIP".to_string(),
+                json!("__DYNAMIC_CLUSTER_IP__"),
+            );
+            spec.entry("clusterIPs".to_string())
+                .or_insert_with(|| json!(["__DYNAMIC_CLUSTER_IP__"]));
+        }
+    }
 
     if let Some(ports) = spec.get_mut("ports").and_then(Value::as_array_mut) {
         for port in ports {
@@ -165,6 +186,12 @@ fn apply_job_defaults(root: &mut Map<String, Value>) {
         .or_insert_with(|| json!(6));
     spec.entry("completionMode".to_string())
         .or_insert_with(|| json!("NonIndexed"));
+    spec.entry("manualSelector".to_string())
+        .or_insert_with(|| json!(false));
+    spec.entry("suspend".to_string())
+        .or_insert_with(|| json!(false));
+    spec.entry("podReplacementPolicy".to_string())
+        .or_insert_with(|| json!("TerminatingOrFailed"));
 
     if let Some(pod_spec) = spec
         .get_mut("template")
@@ -216,9 +243,6 @@ fn apply_pod_spec_defaults(pod_spec: &mut Map<String, Value>) {
     pod_spec
         .entry("terminationGracePeriodSeconds".to_string())
         .or_insert_with(|| json!(30));
-    pod_spec
-        .entry("enableServiceLinks".to_string())
-        .or_insert_with(|| json!(true));
 
     for list_key in ["containers", "initContainers", "ephemeralContainers"] {
         if let Some(containers) = pod_spec.get_mut(list_key).and_then(Value::as_array_mut) {
@@ -272,9 +296,4 @@ fn apply_network_policy_defaults(root: &mut Map<String, Value>) {
 fn apply_secret_defaults(root: &mut Map<String, Value>) {
     root.entry("type".to_string())
         .or_insert_with(|| json!("Opaque"));
-}
-
-fn apply_service_account_defaults(root: &mut Map<String, Value>) {
-    root.entry("automountServiceAccountToken".to_string())
-        .or_insert_with(|| json!(true));
 }

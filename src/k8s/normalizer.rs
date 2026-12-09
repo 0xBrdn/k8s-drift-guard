@@ -15,10 +15,37 @@ const STRIPPED_ANNOTATIONS: &[&str] = &[
     "deployment.kubernetes.io/revision",
 ];
 
+const STRIPPED_JOB_LABELS: &[&str] = &[
+    "controller-uid",
+    "job-name",
+    "batch.kubernetes.io/controller-uid",
+    "batch.kubernetes.io/job-name",
+];
+
 pub fn normalize(value: &mut Value) {
     let Some(root) = value.as_object_mut() else {
         return;
     };
+
+    // Clone kind and metadata name so immutable borrows end before mutable edits.
+    let kind = root
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let obj_name = root
+        .get("metadata")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let manual_selector = root
+        .get("spec")
+        .and_then(Value::as_object)
+        .and_then(|s| s.get("manualSelector"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     root.remove("status");
 
@@ -38,12 +65,87 @@ pub fn normalize(value: &mut Value) {
                 metadata.remove("annotations");
             }
         }
+
+        if kind == "Job" {
+            strip_job_labels_from_object(metadata);
+        }
+
+        if kind == "Namespace"
+            && let Some(labels) = metadata.get_mut("labels").and_then(Value::as_object_mut)
+        {
+            if labels.get("kubernetes.io/metadata.name").and_then(Value::as_str)
+                == Some(obj_name.as_str())
+            {
+                labels.remove("kubernetes.io/metadata.name");
+            }
+            if labels.is_empty() {
+                metadata.remove("labels");
+            }
+        }
     }
 
-    canonicalize_value(value, None);
+    if let Some(spec) = root.get_mut("spec").and_then(Value::as_object_mut) {
+        if kind == "Job" {
+            if let Some(template_meta) = spec
+                .get_mut("template")
+                .and_then(Value::as_object_mut)
+                .and_then(|t| t.get_mut("metadata"))
+                .and_then(Value::as_object_mut)
+            {
+                strip_job_labels_from_object(template_meta);
+            }
+
+            if !manual_selector
+                && let Some(selector) = spec.get_mut("selector").and_then(Value::as_object_mut)
+            {
+                if let Some(match_labels) =
+                    selector.get_mut("matchLabels").and_then(Value::as_object_mut)
+                {
+                    for key in STRIPPED_JOB_LABELS {
+                        match_labels.remove(*key);
+                    }
+                    if match_labels.is_empty() {
+                        selector.remove("matchLabels");
+                    }
+                }
+                if selector.is_empty() {
+                    spec.remove("selector");
+                }
+            }
+        }
+
+        if kind == "Namespace"
+            && let Some(finalizers) = spec.get("finalizers").and_then(Value::as_array)
+            && finalizers.len() == 1
+            && finalizers.first().and_then(Value::as_str) == Some("kubernetes")
+        {
+            spec.remove("finalizers");
+            if spec.is_empty() {
+                root.remove("spec");
+            }
+        }
+    }
+
+    canonicalize_value(value, None, &kind, None);
 }
 
-fn canonicalize_value(value: &mut Value, parent_key: Option<&str>) {
+fn strip_job_labels_from_object(container: &mut Map<String, Value>) {
+    if let Some(labels) = container.get_mut("labels").and_then(Value::as_object_mut) {
+        for key in STRIPPED_JOB_LABELS {
+            labels.remove(*key);
+        }
+        if labels.is_empty() {
+            container.remove("labels");
+        }
+    }
+}
+
+fn canonicalize_value(
+    value: &mut Value,
+    parent_key: Option<&str>,
+    kind: &str,
+    grandparent_key: Option<&str>,
+) {
     match value {
         Value::Object(map) => {
             let keys: Vec<String> = map.keys().cloned().collect();
@@ -55,17 +157,26 @@ fn canonicalize_value(value: &mut Value, parent_key: Option<&str>) {
                     if is_quantity_field {
                         canonicalize_quantity_node(child);
                     }
-                    canonicalize_value(child, Some(&key));
+                    canonicalize_value(child, Some(&key), kind, parent_key);
                 }
 
-                if is_effectively_empty(map.get(&key)) {
+                // NetworkPolicy requires an explicit empty podSelector map to select all pods.
+                let is_protected_netpol_selector =
+                    kind == "NetworkPolicy" && key == "podSelector" && parent_key == Some("spec");
+                let is_protected_match_labels =
+                    key == "matchLabels" && grandparent_key == Some("spec");
+
+                if !is_protected_netpol_selector
+                    && !is_protected_match_labels
+                    && is_effectively_empty(map.get(&key))
+                {
                     map.remove(&key);
                 }
             }
         }
         Value::Array(items) => {
             for item in items.iter_mut() {
-                canonicalize_value(item, parent_key);
+                canonicalize_value(item, parent_key, kind, grandparent_key);
             }
         }
         _ => {}
