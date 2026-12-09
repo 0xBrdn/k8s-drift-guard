@@ -1,3 +1,5 @@
+pub mod normalizer;
+
 use crate::DriftError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
