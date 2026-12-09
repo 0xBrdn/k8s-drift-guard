@@ -1,5 +1,6 @@
-use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::DriftError;
 use crate::report::exit_code::ExitCode;
@@ -84,6 +85,8 @@ pub struct RemediateArgs {
     pub branch_name: Option<String>,
     #[arg(long)]
     pub open_pr: bool,
+    #[arg(long)]
+    pub checkout: bool,
     #[arg(long)]
     pub allow_reformat: bool,
 }
@@ -184,7 +187,7 @@ pub async fn execute(cli: Cli) -> Result<ExitCode, DriftError> {
             Ok(ExitCode::Clean)
         }
         Command::Remediate(args) => match args.mode {
-            crate::cli::RemediationMode::Patch => {
+            RemediationMode::Patch => {
                 let desired = crate::git::load_manifests(&args.path.to_string_lossy())?;
                 let client = crate::k8s::build_client(cli.global.context.as_deref()).await?;
                 let discovery = crate::k8s::discovery::ClusterDiscovery::discover(&client).await?;
@@ -199,7 +202,7 @@ pub async fn execute(cli: Cli) -> Result<ExitCode, DriftError> {
 
                 let drifts = crate::diff::compute_drift(&desired, &live)?;
                 let patch_out = crate::git::patcher::generate_unified_patch(
-                    std::path::Path::new(&args.path),
+                    &args.path,
                     &desired,
                     &drifts,
                     &[],
@@ -217,17 +220,63 @@ pub async fn execute(cli: Cli) -> Result<ExitCode, DriftError> {
                     );
                 }
 
-                let output_path = std::path::PathBuf::from(&args.output_file);
-                crate::git::patcher::write_patch_file(&output_path, &patch_out.patch_text)?;
+                crate::git::patcher::write_patch_file(&args.output_file, &patch_out.patch_text)?;
 
                 if !patch_out.patch_text.is_empty() {
                     return Ok(ExitCode::DriftDetected);
                 }
                 Ok(ExitCode::Clean)
             }
-            crate::cli::RemediationMode::Branch => Err(DriftError::NotImplemented {
-                feature: "remediate --mode branch".to_string(),
-            }),
+            RemediationMode::Branch => {
+                crate::git::patcher::ensure_clean_worktree(&args.path)?;
+
+                let desired = crate::git::load_manifests(&args.path.to_string_lossy())?;
+                let client = crate::k8s::build_client(cli.global.context.as_deref()).await?;
+                let discovery = crate::k8s::discovery::ClusterDiscovery::discover(&client).await?;
+                let live = crate::k8s::fetch_live_resources(
+                    &client,
+                    &discovery,
+                    &desired,
+                    cli.global.namespace.as_deref(),
+                    16,
+                )
+                .await?;
+
+                let drifts = crate::diff::compute_drift(&desired, &live)?;
+                let patch_out = crate::git::patcher::generate_unified_patch(
+                    &args.path,
+                    &desired,
+                    &drifts,
+                    &[],
+                    args.allow_reformat,
+                )?;
+
+                for item in &patch_out.unremediable {
+                    tracing::warn!(
+                        kind = %item.kind,
+                        namespace = ?item.namespace,
+                        name = %item.name,
+                        path = %item.path,
+                        reason = %item.reason,
+                        "unremediable item"
+                    );
+                }
+
+                let branch_res = crate::git::patcher::remediate_on_branch(
+                    &args.path,
+                    &desired,
+                    &drifts,
+                    args.allow_reformat,
+                    args.branch_name.as_deref(),
+                    args.checkout,
+                    args.open_pr,
+                )?;
+
+                if !branch_res.committed_resources.is_empty() {
+                    return Ok(ExitCode::DriftDetected);
+                }
+                Ok(ExitCode::Clean)
+            }
         },
     }
 }
