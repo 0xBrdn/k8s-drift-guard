@@ -5,6 +5,11 @@ on:
     branches:
       - main
   pull_request:
+    branches:
+      - main
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   lint-and-unit:
@@ -19,54 +24,128 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Configure Cargo cache
+      - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
       - name: Check formatting
         run: cargo fmt --check
 
-      - name: Run Clippy
+      - name: Run Clippy with warnings denied
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Run unit tests
+      - name: Run unit and integration tests
         run: cargo test
+
+      - name: Verify no generated README.md exists
+        run: test ! -f README.md
 
   history-style:
     name: history-style
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout full history
+      - name: Checkout full git history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Validate commit subjects
-        shell: bash
+      - name: Reject conventional commit prefixes in history
         run: |
           set -euo pipefail
-
-          base_ref="${{ github.event.pull_request.base.sha }}"
-          head_ref="${{ github.event.pull_request.head.sha }}"
-
-          if [ -n "$base_ref" ] && [ -n "$head_ref" ]; then
-            range="${base_ref}..${head_ref}"
-          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-            range="HEAD~1..HEAD"
-          else
-            range="HEAD"
+          RANGE="${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || 'HEAD~20..HEAD' }}"
+          if ! git rev-parse --verify "${RANGE%%..*}" >/dev/null 2>&1; then
+            RANGE="--all"
           fi
-
-          pattern='^(feat|fix|chore|docs|refactor|test|ci|build|perf|style)(\(.+\))?!?: '
-          violations=0
-
-          while IFS= read -r subject; do
-            [ -z "$subject" ] && continue
-            if [[ "$subject" =~ $pattern ]]; then
-              echo "Disallowed conventional commit prefix in subject: $subject" >&2
-              violations=$((violations + 1))
-            fi
-          done < <(git log --format=%s "$range")
-
-          if [ "$violations" -gt 0 ]; then
+          BAD_COMMITS=$(git log --format="%H %s" $RANGE | grep -E '^[0-9a-f]+ (feat|fix|chore|docs|refactor|test|ci|build|perf|style)(\(.+\))?!?: ' || true)
+          if [ -n "$BAD_COMMITS" ]; then
+            echo "Disallowed conventional commit subject(s) found:"
+            echo "$BAD_COMMITS"
             exit 1
           fi
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Run security advisory audit
+        run: cargo audit
+
+  e2e-kind:
+    name: e2e-kind (${{ matrix.kind_node_tag }})
+    runs-on: ubuntu-latest
+    needs:
+      - lint-and-unit
+    strategy:
+      fail-fast: false
+      matrix:
+        kind_node_tag:
+          - kindest/node:v1.31.4
+          - kindest/node:v1.32.2
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1.12.0
+        with:
+          cluster_name: drift-guard-ci
+          node_image: ${{ matrix.kind_node_tag }}
+          wait: 120s
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Run CLI end-to-end drift scenario and verify exit codes
+        run: |
+          set -euo pipefail
+          BIN="./target/release/k8s-drift-guard"
+          NS="ci-drift-check"
+
+          kubectl create namespace "$NS"
+          trap "kubectl delete namespace '$NS' --ignore-not-found --wait=false >/dev/null 2>&1 || true" EXIT
+
+          cat <<EOF > /tmp/ci-manifests.yaml
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ci-cfg
+            namespace: $NS
+          data:
+            env: prod
+          EOF
+
+          kubectl apply -f /tmp/ci-manifests.yaml
+
+          set +e
+          "$BIN" scan --path /tmp/ci-manifests.yaml --namespace "$NS" --fail-on-drift >/dev/null
+          CLEAN_CODE=$?
+          set -e
+          test "$CLEAN_CODE" -eq 0
+
+          kubectl patch configmap/ci-cfg -n "$NS" --type=merge -p '{"data":{"env":"drifted"}}' >/dev/null
+
+          set +e
+          "$BIN" scan --path /tmp/ci-manifests.yaml --namespace "$NS" --fail-on-drift >/dev/null
+          DRIFT_CODE=$?
+          set -e
+          test "$DRIFT_CODE" -eq 2
+
+      - name: Run ignored kind integration tests
+        run: cargo test --test kind_e2e_test --test defaults_contract_test -- --ignored
