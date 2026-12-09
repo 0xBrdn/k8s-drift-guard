@@ -119,19 +119,54 @@ pub enum RemediationMode {
 pub async fn execute(cli: Cli) -> Result<ExitCode, DriftError> {
     match cli.command {
         Command::Scan(args) => {
-            if args.path == "-" {
-                return Err(DriftError::NotImplemented {
-                    feature: "scan --path - (stdin manifests)".to_string(),
-                });
-            }
             if args.detect_unmanaged {
                 return Err(DriftError::NotImplemented {
                     feature: "scan --detect-unmanaged".to_string(),
                 });
             }
-            Err(DriftError::NotImplemented {
-                feature: "scan command".to_string(),
-            })
+
+            let desired = crate::git::load_manifests(&args.path)?;
+            let client = crate::k8s::build_client(cli.global.context.as_deref()).await?;
+            let discovery = crate::k8s::discovery::ClusterDiscovery::discover(&client).await?;
+            let live = crate::k8s::fetch_live_resources(
+                &client,
+                &discovery,
+                &desired,
+                cli.global.namespace.as_deref(),
+                args.concurrency,
+            )
+            .await?;
+
+            for entry in &live {
+                match entry {
+                    crate::k8s::LiveFetchResult::Present(res) => {
+                        tracing::debug!(
+                            kind = %res.kind,
+                            namespace = ?res.namespace,
+                            name = %res.name,
+                            "fetched normalized live resource"
+                        );
+                    }
+                    crate::k8s::LiveFetchResult::MissingInCluster {
+                        api_version,
+                        kind,
+                        namespace,
+                        name,
+                        reason,
+                    } => {
+                        tracing::warn!(
+                            api_version = %api_version,
+                            kind = %kind,
+                            namespace = ?namespace,
+                            name = %name,
+                            reason = %reason,
+                            "drift type: MissingInCluster"
+                        );
+                    }
+                }
+            }
+
+            Ok(ExitCode::Clean)
         }
         Command::Remediate(args) => {
             if args.open_pr {
