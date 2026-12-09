@@ -8,6 +8,7 @@ use futures::stream::{self, StreamExt};
 use kube::Client;
 use kube::api::{DynamicObject, ListParams};
 use kube::config::{Config, KubeConfigOptions};
+use kube::discovery::Scope;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::timeout;
@@ -92,14 +93,19 @@ pub async fn fetch_live_resources(
 
     let results: Vec<Result<LiveFetchResult, DriftError>> = stream::iter(desired.iter())
         .map(|manifest| {
-            let effective_ns = manifest
-                .namespace
-                .as_deref()
-                .or(fallback_namespace)
-                .map(ToOwned::to_owned);
+            let resolved = discovery.resolve(&manifest.api_version, &manifest.kind);
+            // Cluster-scoped resources do not live in a namespace even when --namespace is passed.
+            let effective_ns = match &resolved {
+                DiscoveryOutcome::Resolved(target) if target.scope == Scope::Cluster => None,
+                _ => manifest
+                    .namespace
+                    .as_deref()
+                    .or(fallback_namespace)
+                    .map(ToOwned::to_owned),
+            };
 
             async move {
-                match discovery.resolve(&manifest.api_version, &manifest.kind) {
+                match resolved {
                     DiscoveryOutcome::UnknownKind { api_version, kind } => {
                         tracing::warn!(
                             api_version = %api_version,

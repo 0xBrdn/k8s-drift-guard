@@ -194,10 +194,14 @@ spec:
         evaluated.iter().any(|e| {
             e.item.kind == "Deployment"
                 && e.item.name == "web"
-                && e.item.path.contains("privileged")
+                && e.item.path.contains("securityContext")
+                && e.item
+                    .actual
+                    .as_deref()
+                    .is_some_and(|v| v.contains("privileged"))
                 && e.severity == Severity::Critical
         }),
-        "expected Critical drift for privileged: true on Deployment/web"
+        "expected Critical drift for privileged: true on Deployment/web, got: {evaluated:?}"
     );
     assert!(
         evaluated
