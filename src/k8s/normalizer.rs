@@ -86,6 +86,8 @@ pub fn normalize(value: &mut Value) {
         }
     }
 
+    let mut remove_empty_namespace_spec = false;
+
     if let Some(spec) = root.get_mut("spec").and_then(Value::as_object_mut) {
         if kind == "Job" {
             if let Some(template_meta) = spec
@@ -124,9 +126,19 @@ pub fn normalize(value: &mut Value) {
         {
             spec.remove("finalizers");
             if spec.is_empty() {
-                root.remove("spec");
+                remove_empty_namespace_spec = true;
             }
         }
+
+        if kind == "Service" {
+            // Strip cluster-allocated IPs on live objects so manifests without a fixed IP do not drift.
+            spec.remove("clusterIP");
+            spec.remove("clusterIPs");
+        }
+    }
+
+    if remove_empty_namespace_spec {
+        root.remove("spec");
     }
 
     canonicalize_value(value, None, &kind, None);

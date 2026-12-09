@@ -75,13 +75,6 @@ fn apply_service_defaults(root: &mut Map<String, Value>) {
             .or_insert_with(|| json!("SingleStack"));
         spec.entry("ipFamilies".to_string())
             .or_insert_with(|| json!(["IPv4"]));
-
-        // Align dynamically allocated clusterIP/clusterIPs when omitted in desired manifest.
-        if !spec.contains_key("clusterIP") {
-            spec.insert("clusterIP".to_string(), json!("__DYNAMIC_CLUSTER_IP__"));
-            spec.entry("clusterIPs".to_string())
-                .or_insert_with(|| json!(["__DYNAMIC_CLUSTER_IP__"]));
-        }
     }
 
     if let Some(ports) = spec.get_mut("ports").and_then(Value::as_array_mut) {
