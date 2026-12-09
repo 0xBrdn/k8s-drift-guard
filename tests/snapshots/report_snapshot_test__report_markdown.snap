@@ -1,0 +1,30 @@
+---
+source: tests/report_snapshot_test.rs
+expression: md_out
+---
+## Kubernetes Drift Report
+
+- Scanned resources: **2**
+- Compliant resources: **0**
+- Total drifts: **2**
+
+| Severity | Count |
+|---|---|
+| critical | 1 |
+| high | 1 |
+| medium | 0 |
+| low | 0 |
+
+### Drift Details
+
+```diff
+# [critical] Deployment/web (prod) path=/spec/template/spec/containers/0/securityContext/privileged (AddedField)
+- expected: <none>
++ actual:   true
+```
+
+```diff
+# [high] Secret/api-token (prod) path=/data/token (ModifiedField)
+- expected: <redacted>
++ actual:   <redacted>
+```

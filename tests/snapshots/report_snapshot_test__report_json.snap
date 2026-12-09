@@ -1,0 +1,45 @@
+---
+source: tests/report_snapshot_test.rs
+expression: json_out
+---
+{
+  "schema_version": 1,
+  "summary": {
+    "scanned_resources": 2,
+    "compliant_resources": 0,
+    "total_drifts": 2,
+    "by_severity": {
+      "critical": 1,
+      "high": 1,
+      "low": 0,
+      "medium": 0
+    }
+  },
+  "drifts": [
+    {
+      "item": {
+        "kind": "Deployment",
+        "namespace": "prod",
+        "name": "web",
+        "path": "/spec/template/spec/containers/0/securityContext/privileged",
+        "drift_type": "added_field",
+        "expected": null,
+        "actual": "true"
+      },
+      "severity": "critical"
+    },
+    {
+      "item": {
+        "kind": "Secret",
+        "namespace": "prod",
+        "name": "api-token",
+        "path": "/data/token",
+        "drift_type": "modified_field",
+        "expected": "<redacted>",
+        "actual": "<redacted>"
+      },
+      "severity": "high"
+    }
+  ],
+  "unmanaged": []
+}

@@ -119,12 +119,14 @@ pub enum RemediationMode {
 pub async fn execute(cli: Cli) -> Result<ExitCode, DriftError> {
     match cli.command {
         Command::Scan(args) => {
-            if args.detect_unmanaged {
-                return Err(DriftError::NotImplemented {
-                    feature: "scan --detect-unmanaged".to_string(),
+            if args.detect_unmanaged && cli.global.namespace.is_none() {
+                return Err(DriftError::InvalidManifest {
+                    path: std::path::PathBuf::from(&args.path),
+                    message: "--detect-unmanaged requires --namespace".to_string(),
                 });
             }
 
+            let policy = crate::policy::load_policy(&args.path, args.config.as_deref())?;
             let desired = crate::git::load_manifests(&args.path)?;
             let client = crate::k8s::build_client(cli.global.context.as_deref()).await?;
             let discovery = crate::k8s::discovery::ClusterDiscovery::discover(&client).await?;
@@ -137,34 +139,53 @@ pub async fn execute(cli: Cli) -> Result<ExitCode, DriftError> {
             )
             .await?;
 
-            let drifts = crate::diff::compute_drift(&desired, &live)?;
-            for item in &drifts {
-                match item.drift_type {
-                    crate::diff::DriftKind::MissingInCluster => {
-                        tracing::warn!(
-                            kind = %item.kind,
-                            namespace = ?item.namespace,
-                            name = %item.name,
-                            path = %item.path,
-                            drift_type = ?item.drift_type,
-                            expected = ?item.expected,
-                            actual = ?item.actual,
-                            "drift detected"
-                        );
-                    }
-                    _ => {
-                        tracing::debug!(
-                            kind = %item.kind,
-                            namespace = ?item.namespace,
-                            name = %item.name,
-                            path = %item.path,
-                            drift_type = ?item.drift_type,
-                            expected = ?item.expected,
-                            actual = ?item.actual,
-                            "drift detected"
-                        );
-                    }
-                }
+            let raw_drifts = crate::diff::compute_drift(&desired, &live)?;
+            let evaluated =
+                crate::policy::evaluate_policy(&raw_drifts, &policy, args.min_severity)?;
+
+            let unmanaged = if args.detect_unmanaged {
+                let ns = cli.global.namespace.as_deref().unwrap_or("");
+                crate::k8s::detect_unmanaged_resources(&client, &discovery, &desired, ns).await?
+            } else {
+                Vec::new()
+            };
+
+            let drifted_keys: std::collections::HashSet<(String, Option<String>, String)> =
+                evaluated
+                    .iter()
+                    .map(|e| {
+                        (
+                            e.item.kind.clone(),
+                            e.item.namespace.clone(),
+                            e.item.name.clone(),
+                        )
+                    })
+                    .collect();
+
+            let scanned_resources = desired.len();
+            let compliant_resources = desired
+                .iter()
+                .filter(|d| {
+                    !drifted_keys.contains(&(d.kind.clone(), d.namespace.clone(), d.name.clone()))
+                })
+                .count();
+
+            let is_tty = std::io::IsTerminal::is_terminal(&std::io::stdout());
+            let report = crate::report::render_report(
+                args.output,
+                &crate::report::ScanReportInput {
+                    scanned_resources,
+                    compliant_resources,
+                    drifts: &evaluated,
+                    unmanaged: &unmanaged,
+                    is_tty,
+                },
+            )?;
+
+            println!("{report}");
+
+            if args.fail_on_drift && !evaluated.is_empty() {
+                return Ok(ExitCode::DriftDetected);
             }
 
             Ok(ExitCode::Clean)

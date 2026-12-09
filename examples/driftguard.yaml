@@ -1,0 +1,10 @@
+ignore_paths:
+  - "/metadata/creationTimestamp"
+
+ignore_paths_by_kind:
+  Deployment:
+    - "/spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt"
+
+severity_overrides:
+  "/spec/template/spec/containers/*/image": high
+  "/metadata/labels/*": low

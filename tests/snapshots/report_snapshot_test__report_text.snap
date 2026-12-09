@@ -1,0 +1,10 @@
+---
+source: tests/report_snapshot_test.rs
+expression: text_out
+---
+Scanned: 2 | Compliant: 0 | Drifts: 2
+Severities: critical=1, high=1, medium=0, low=0
+
+Drifts:
+  [critical] Deployment/web (prod) path=/spec/template/spec/containers/0/securityContext/privileged type=AddedField expected=<none> actual=true
+  [high] Secret/api-token (prod) path=/data/token type=ModifiedField expected=<redacted> actual=<redacted>
