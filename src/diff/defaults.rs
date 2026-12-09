@@ -78,10 +78,7 @@ fn apply_service_defaults(root: &mut Map<String, Value>) {
 
         // Align dynamically allocated clusterIP/clusterIPs when omitted in desired manifest.
         if !spec.contains_key("clusterIP") {
-            spec.insert(
-                "clusterIP".to_string(),
-                json!("__DYNAMIC_CLUSTER_IP__"),
-            );
+            spec.insert("clusterIP".to_string(), json!("__DYNAMIC_CLUSTER_IP__"));
             spec.entry("clusterIPs".to_string())
                 .or_insert_with(|| json!(["__DYNAMIC_CLUSTER_IP__"]));
         }

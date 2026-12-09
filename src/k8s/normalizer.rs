@@ -73,7 +73,9 @@ pub fn normalize(value: &mut Value) {
         if kind == "Namespace"
             && let Some(labels) = metadata.get_mut("labels").and_then(Value::as_object_mut)
         {
-            if labels.get("kubernetes.io/metadata.name").and_then(Value::as_str)
+            if labels
+                .get("kubernetes.io/metadata.name")
+                .and_then(Value::as_str)
                 == Some(obj_name.as_str())
             {
                 labels.remove("kubernetes.io/metadata.name");
@@ -98,8 +100,9 @@ pub fn normalize(value: &mut Value) {
             if !manual_selector
                 && let Some(selector) = spec.get_mut("selector").and_then(Value::as_object_mut)
             {
-                if let Some(match_labels) =
-                    selector.get_mut("matchLabels").and_then(Value::as_object_mut)
+                if let Some(match_labels) = selector
+                    .get_mut("matchLabels")
+                    .and_then(Value::as_object_mut)
                 {
                     for key in STRIPPED_JOB_LABELS {
                         match_labels.remove(*key);
