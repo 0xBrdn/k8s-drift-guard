@@ -812,6 +812,7 @@ dependencies = [
 name = "k8s-drift-guard"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "clap",
  "futures",
  "k8s-openapi",

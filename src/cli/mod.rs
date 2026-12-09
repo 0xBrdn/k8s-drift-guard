@@ -137,30 +137,31 @@ pub async fn execute(cli: Cli) -> Result<ExitCode, DriftError> {
             )
             .await?;
 
-            for entry in &live {
-                match entry {
-                    crate::k8s::LiveFetchResult::Present(res) => {
-                        tracing::debug!(
-                            kind = %res.kind,
-                            namespace = ?res.namespace,
-                            name = %res.name,
-                            "fetched normalized live resource"
+            let drifts = crate::diff::compute_drift(&desired, &live)?;
+            for item in &drifts {
+                match item.drift_type {
+                    crate::diff::DriftKind::MissingInCluster => {
+                        tracing::warn!(
+                            kind = %item.kind,
+                            namespace = ?item.namespace,
+                            name = %item.name,
+                            path = %item.path,
+                            drift_type = ?item.drift_type,
+                            expected = ?item.expected,
+                            actual = ?item.actual,
+                            "drift detected"
                         );
                     }
-                    crate::k8s::LiveFetchResult::MissingInCluster {
-                        api_version,
-                        kind,
-                        namespace,
-                        name,
-                        reason,
-                    } => {
-                        tracing::warn!(
-                            api_version = %api_version,
-                            kind = %kind,
-                            namespace = ?namespace,
-                            name = %name,
-                            reason = %reason,
-                            "drift type: MissingInCluster"
+                    _ => {
+                        tracing::debug!(
+                            kind = %item.kind,
+                            namespace = ?item.namespace,
+                            name = %item.name,
+                            path = %item.path,
+                            drift_type = ?item.drift_type,
+                            expected = ?item.expected,
+                            actual = ?item.actual,
+                            "drift detected"
                         );
                     }
                 }
